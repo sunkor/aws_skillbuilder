@@ -1,0 +1,27 @@
+# Your API URL from the deployment output (no trailing slash)
+API_URL="https://<uri>.amazonaws.com>/dev"
+
+# Test 1: List all products
+curl "$API_URL/products"
+
+# Test 2: Filter by category (Electronics, Audio, Computers, Accessories or Home)
+curl "$API_URL/products?category=Electronics"
+
+# Test 3: CORS preflight
+curl -X OPTIONS "$API_URL/products" -v
+
+# Test 4: Insert product (copy the "id" from the response)
+curl -X POST "$API_URL/products" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "New Product", "category": "Electronics", "description": "A new product", "price": 99.99}'
+
+# Paste the id from Test 4 here
+PRODUCT_ID="paste-id-here"
+
+# Test 5: Get specific product
+curl "$API_URL/products/$PRODUCT_ID"
+
+# Test 6: Update product (all four fields are required)
+curl -X PUT "$API_URL/products/$PRODUCT_ID" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Updated Product", "category": "Electronics", "description": "An updated product", "price": 149.99}'
