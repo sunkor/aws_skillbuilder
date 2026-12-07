@@ -1,4 +1,4 @@
-from aws_cdk import CfnOutput, Stack, aws_lambda, aws_dynamodb, aws_apigateway as apigw
+from aws_cdk import CfnOutput, RemovalPolicy, Stack, aws_lambda, aws_dynamodb, aws_apigateway as apigw
 
 from aws_cdk import (
     # Duration,
@@ -17,7 +17,8 @@ class ProductApiStack(Stack):
         products_table = aws_dynamodb.Table(self, "ProductsTable",
             table_name="Products",
             partition_key=aws_dynamodb.Attribute(name="id", type=aws_dynamodb.AttributeType.STRING),
-            billing_mode=aws_dynamodb.BillingMode.PAY_PER_REQUEST
+            billing_mode=aws_dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,  # fine for a learning stack
         )
 
         # Secondary index for the category queries in products_db.py
