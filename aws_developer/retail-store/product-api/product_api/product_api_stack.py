@@ -1,4 +1,4 @@
-from aws_cdk import BundlingOptions, CfnOutput, Stack, aws_lambda, aws_dynamodb, aws_apigateway as apigw
+from aws_cdk import CfnOutput, Stack, aws_lambda, aws_dynamodb, aws_apigateway as apigw
 
 from aws_cdk import (
     # Duration,
@@ -7,7 +7,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 
-from product_api.pip_layer import PipLayerBundling
+from product_api.pip_layer import build_pip_layer
 
 class ProductApiStack(Stack):
     def __init__(self, scope, construct_id, **kwargs):
@@ -34,11 +34,8 @@ class ProductApiStack(Stack):
         pydantic_layer = aws_lambda.LayerVersion(self, "PydanticLayer",
             compatible_runtimes=[lambda_runtime],
             compatible_architectures=[aws_lambda.Architecture.X86_64],
-            code=aws_lambda.Code.from_asset("lambda_layer",
-                bundling=BundlingOptions(
-                    image=lambda_runtime.bundling_image,
-                    local=PipLayerBundling("lambda_layer/requirements.txt", "3.13")
-                )
+            code=aws_lambda.Code.from_asset(
+                build_pip_layer("lambda_layer/requirements.txt", "3.13")
             )
         )
 

@@ -1,31 +1,37 @@
+import hashlib
+import shutil
 import subprocess
 import sys
-
-import jsii
-from aws_cdk import ILocalBundling
+from pathlib import Path
 
 
-@jsii.implements(ILocalBundling)
-class PipLayerBundling:
-    """Installs Linux x86_64 wheels for a Lambda layer, so Docker isn't needed."""
+def build_pip_layer(requirements_file, python_version):
+    """Install Linux x86_64 wheels for a Lambda layer and return its folder.
 
-    def __init__(self, requirements_file, python_version):
-        self.requirements_file = requirements_file
-        self.python_version = python_version
+    Doesn't use CDK bundling: that renames a folder inside cdk.out, which fails
+    with EPERM on Windows if another program has the folder open.
+    The result is reused until the requirements or Python version change.
+    """
+    requirements = Path(requirements_file)
+    key = hashlib.sha256(requirements.read_bytes() + python_version.encode()).hexdigest()[:12]
+    layer_dir = Path(".cdk.staging") / f"layer-{key}"
+    done_marker = Path(".cdk.staging") / f"layer-{key}.done"
 
-    def try_bundle(self, output_dir, *, image=None, **kwargs):
+    if not (done_marker.exists() and layer_dir.exists()):
+        shutil.rmtree(layer_dir, ignore_errors=True)
         subprocess.run(
             [
                 sys.executable, "-m", "pip", "install", "--quiet",
-                "--disable-pip-version-check",
-                "-r", self.requirements_file,
-                "--target", f"{output_dir}/python",
+                "--disable-pip-version-check", "--no-compile", "--upgrade",
+                "-r", str(requirements),
+                "--target", str(layer_dir / "python"),
                 "--platform", "manylinux2014_x86_64",
                 "--implementation", "cp",
-                "--python-version", self.python_version,
+                "--python-version", python_version,
                 "--only-binary=:all:",
             ],
             check=True,
-            stdout=sys.stderr,  # stdout must stay clear for jsii
         )
-        return True
+        done_marker.touch()
+
+    return str(layer_dir)
