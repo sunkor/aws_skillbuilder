@@ -1,57 +1,113 @@
-import json
-import unittest
+"""Unit tests for insert_product.py: POST /products
+
+The database function is mocked, so these only test what the handler does: parse
+and validate the body, generate an id, and turn the result into an HTTP response.
+The validation rules themselves are tested in test_product_schema.py.
+"""
 import uuid
 from decimal import Decimal
 from unittest.mock import patch
 
+import pytest
+
+from event_factory import USER_ARN, assert_error, body_of, insert_product_event
 from insert_product import handler
 
 
-class TestInsertProduct(unittest.TestCase):
-    def setUp(self):
-        self.new_product = {
-            'title': 'Gaming Mouse',
-            'category': 'Electronics',
-            'description': 'Wireless gaming mouse',
-            'price': 79.99,
-        }
+@pytest.fixture
+def mock_db():
+    """Replaces products_db.insert_product with a mock that returns the item it's given."""
+    with patch('dynamo_db.products_db.insert_product',
+               side_effect=lambda item, user_arn: item) as mock:
+        yield mock
 
-        # Replace the database insert with a mock that returns the item it was given
-        patcher = patch('dynamo_db.products_db.insert_product',
-                        side_effect=lambda item, user_arn: item)
-        self.mock_insert_product = patcher.start()
-        self.addCleanup(patcher.stop)
 
-    def test_insert_product_success(self):
-        """Test successful product creation."""
-        response = handler({'body': json.dumps(self.new_product)}, None)
+# --- Success ---------------------------------------------------------------
 
-        self.assertEqual(response['statusCode'], 201)
-        body = json.loads(response['body'])
-        uuid.UUID(body.pop('id'))  # Raises ValueError if not a valid UUID
-        self.assertEqual(body, self.new_product)
+def test_returns_created_product(mock_db, product_input):
+    """The response is a 201 with the product and its new id."""
+    response = handler(insert_product_event(product_input), None)
 
-    def test_price_is_sent_to_database_as_exact_decimal(self):
-        """DynamoDB rejects floats, so the price must be a Decimal."""
-        handler({'body': json.dumps(self.new_product)}, None)
+    assert response['statusCode'] == 201
+    body = body_of(response)
+    uuid.UUID(body.pop('id'))  # raises ValueError if it isn't a valid UUID
+    assert body == product_input
 
-        item = self.mock_insert_product.call_args.args[0]
-        self.assertIsInstance(item['price'], Decimal)
-        self.assertEqual(item['price'], Decimal('79.99'))
 
-    def test_user_arn_is_passed_to_database(self):
-        """Test the caller's ARN is passed on for the audit fields."""
-        user_arn = 'arn:aws:iam::123456789012:user/test'
+def test_price_is_saved_as_decimal(mock_db, product_input):
+    """DynamoDB rejects floats, so the price must reach it as an exact Decimal."""
+    handler(insert_product_event(product_input), None)
 
-        handler({
-            'body': json.dumps(self.new_product),
-            'requestContext': {'identity': {'userArn': user_arn}},
-        }, None)
+    price = mock_db.call_args.args[0]['price']
+    assert isinstance(price, Decimal)
+    assert price == Decimal('79.99')
 
-        self.assertEqual(self.mock_insert_product.call_args.args[1], user_arn)
 
-    def test_unknown_fields_are_not_saved(self):
-        """Test fields outside the schema are dropped."""
-        handler({'body': json.dumps({**self.new_product, 'is_admin': True})}, None)
+def test_unknown_fields_are_dropped(mock_db, product_input):
+    """Clients can't save fields that aren't in the schema."""
+    handler(insert_product_event({**product_input, 'is_admin': True}), None)
 
-        self.assertNotIn('is_admin', self.mock_insert_product.call_args.args[0])
+    assert 'is_admin' not in mock_db.call_args.args[0]
+
+
+def test_user_arn_is_passed_to_database(mock_db, product_input):
+    """The caller's ARN is passed on, for the audit fields."""
+    handler(insert_product_event(product_input, user_arn=USER_ARN), None)
+
+    assert mock_db.call_args.args[1] == USER_ARN
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    'Known bug: API Gateway sends userArn as None, so the "unknown" default is never used'))
+def test_unauthenticated_user_is_unknown(mock_db, product_input):
+    """Without authentication (how the stack is set up), the audit user is 'unknown'."""
+    handler(insert_product_event(product_input, user_arn=None), None)
+
+    assert mock_db.call_args.args[1] == 'unknown'
+
+
+# --- Errors ----------------------------------------------------------------
+
+@pytest.mark.parametrize('body', [None, '', '{not json'])
+def test_invalid_json_returns_400(mock_db, body):
+    """A missing or malformed body is the client's mistake: 400, not 500."""
+    assert_error(handler(insert_product_event(body), None), 400, 'must be valid JSON')
+    mock_db.assert_not_called()
+
+
+def test_body_not_an_object_returns_400(mock_db):
+    """Valid JSON that isn't an object, such as a list, is rejected."""
+    assert_error(handler(insert_product_event([]), None), 400, 'must be a JSON object')
+    mock_db.assert_not_called()
+
+
+def test_validation_failure_returns_400(mock_db, product_input):
+    """The error names every invalid field, and nothing is saved."""
+    body = {**product_input, 'title': '', 'category': 'Invalid', 'price': -10}
+
+    response = handler(insert_product_event(body), None)
+
+    assert_error(response, 400, 'Validation failed', 'title', 'category', 'price')
+    mock_db.assert_not_called()
+
+
+def test_client_cannot_choose_id(mock_db, product_input):
+    """Ids are always generated by the server."""
+    response = handler(insert_product_event({**product_input, 'id': 'my-id'}), None)
+
+    assert_error(response, 400, 'Product id is not allowed')
+    mock_db.assert_not_called()
+
+
+def test_duplicate_id_returns_409(mock_db, product_input):
+    """products_db raises ValueError if the id is taken, which becomes a 409 Conflict."""
+    mock_db.side_effect = ValueError('already exists')
+
+    assert_error(handler(insert_product_event(product_input), None), 409, 'already exists')
+
+
+def test_database_failure_returns_500(mock_db, product_input):
+    """An unexpected error becomes a 500 response instead of crashing the Lambda."""
+    mock_db.side_effect = RuntimeError('database down')
+
+    assert_error(handler(insert_product_event(product_input), None), 500, 'Internal server error')
