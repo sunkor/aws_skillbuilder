@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets / local config
+.env
+.env.*
+*.pem
+*.key
+.aws/
+credentials
+
+# Jupyter
+.ipynb_checkpoints/
+
+# AWS tooling
+cdk.out/
+.aws-sam/
+.terraform/
+*.tfstate
+*.tfstate.*
+.serverless/
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
